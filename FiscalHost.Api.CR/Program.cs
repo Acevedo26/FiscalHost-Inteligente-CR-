@@ -83,7 +83,7 @@ builder.Services.AddCors(options =>
         policy.WithOrigins(
                 "http://localhost:5173",
                 "http://localhost:59357",
-                "https://polite-tree-03403ef1e-51.westus2.4.azurestaticapps.net", // Azure Static Web Apps default domain
+                "https://polite-tree-03403ef1e.4.azurestaticapps.net", // Azure Static Web Apps default hostname
                 "https://fiscalhost-inteligente.duckdns.org" // Custom domain
               )
               .AllowAnyHeader()
