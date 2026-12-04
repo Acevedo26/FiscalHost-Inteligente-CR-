@@ -20,7 +20,12 @@ public class AlertaDto
     public TipoAlerta TipoAlerta { get; set; }
     public string Titulo { get; set; } = string.Empty;
     public string Mensaje { get; set; } = string.Empty;
+    /// <summary>Prioridad numérica original (1 = más urgente … 5 = menos urgente).</summary>
     public short Prioridad { get; set; }
+    /// <summary>Nivel de prioridad para mostrar: ALTA, MEDIA o BAJA.</summary>
+    public string PrioridadNivel { get; set; } = string.Empty;
+    /// <summary>Fecha de vencimiento de la obligación asociada, si existe.</summary>
+    public DateOnly? FechaVencimiento { get; set; }
     public decimal? MontoEstimado { get; set; }
     public CanalNotificacion Canal { get; set; }
     public EstadoNotificacion Estado { get; set; }

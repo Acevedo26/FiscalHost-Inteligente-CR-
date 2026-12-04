@@ -9,6 +9,8 @@ public interface IOperacionManualRepository
 {
     Task AddReservaAsync(ReservaDirecta reserva);
 
+    Task AddReservaCanonicaAsync(Reserva reserva);
+
     Task AddGastoAsync(Gasto gasto);
     
     Task<Gasto?> GetGastoByIdAsync(Guid id);
@@ -37,6 +39,13 @@ public class OperacionManualRepository(AppDbContext context) : IOperacionManualR
     public async Task AddReservaAsync(ReservaDirecta reserva)
     {
         await context.ReservasDirectas.AddAsync(reserva);
+    }
+
+    // Persiste la reserva en la tabla canónica `reserva`, que es la que leen
+    // dashboard, cálculos fiscales, borrador y el listado de ingresos.
+    public async Task AddReservaCanonicaAsync(Reserva reserva)
+    {
+        await context.Reservas.AddAsync(reserva);
     }
 
     public async Task AddGastoAsync(Gasto gasto)
