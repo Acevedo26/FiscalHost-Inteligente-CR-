@@ -12,6 +12,10 @@ public class UploadComprobanteRequest
 {
     public Guid? PropiedadId { get; set; }
 
+    // Si viene, el comprobante se adjunta a un gasto ya existente en lugar de
+    // crear uno nuevo (gasto registrado manualmente sin comprobante).
+    public Guid? GastoId { get; set; }
+
     // El archivo adjunto (PDF o Imagen).
     [Required]
     public IFormFile Comprobante { get; set; } = null!;

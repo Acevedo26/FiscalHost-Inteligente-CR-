@@ -21,7 +21,8 @@ public class AlertasController(IAlertaService alertaService) : ControllerBase
 	[HttpPost("{id:guid}/marcar-leida")]
 	public async Task<IActionResult> MarcarComoLeida(Guid id)
 	{
-		var alerta = await alertaService.MarcarComoLeidaAsync(id);
+		var usuarioId = User.GetUsuarioId();
+		var alerta = await alertaService.MarcarComoLeidaAsync(id, usuarioId);
 		if (alerta == null)
 		{
 			return NotFound(new { error = "Alerta no encontrada." });

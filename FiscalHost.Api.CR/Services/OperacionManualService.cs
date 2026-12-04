@@ -39,20 +39,99 @@ public class OperacionManualService(
         if (request.MontoBruto <= 0) return (false, "El monto debe ser mayor que cero.");
         if (request.FechaInicio > DateTime.UtcNow) return (false, "La fecha de reserva no puede ser futura.");
 
+        if (!Guid.TryParse(anfitrionId, out var usuarioId))
+        {
+            return (false, "El identificador del usuario no es válido.");
+        }
+
+        // Columnas `timestamp with time zone`: Npgsql exige DateTime con Kind=Utc.
+        var fechaInicio = NormalizarUtc(request.FechaInicio);
+        var fechaFin = request.FechaFin == default ? fechaInicio : NormalizarUtc(request.FechaFin);
+        if (fechaFin < fechaInicio) fechaFin = fechaInicio;
+
         // Calculate monto in colones
         var montoColones = request.MontoBruto * request.TipoCambio;
 
-        var reserva = new ReservaDirecta
+        var (montoGravado, montoExento, montoIva, retencion) =
+            CalcularMontosReserva(montoColones, request.ClasificacionFiscal);
+
+        // Se respeta el período enviado; si viene vacío se deriva de la fecha.
+        var periodoAnio = request.PeriodoFiscalAnio > 0
+            ? request.PeriodoFiscalAnio
+            : (short)fechaInicio.Year;
+        var periodoMes = request.PeriodoFiscalMes > 0
+            ? request.PeriodoFiscalMes
+            : (short)fechaInicio.Month;
+
+        // Se escribe en la tabla canónica `reserva`: es la única que consultan
+        // dashboard, cálculo de IVA/renta, borrador y listado de ingresos.
+        var reserva = new Reserva
         {
-            AnfitrionId = anfitrionId,
-            FechaReserva = request.FechaInicio,
-            Monto = montoColones,
-            Huesped = request.NombreHuesped ?? "Huésped General"
+            ReservaId = Guid.NewGuid(),
+            UsuarioId = usuarioId,
+            PropiedadId = request.PropiedadId,
+            FechaInicio = fechaInicio,
+            FechaFin = fechaFin,
+            NombreHuesped = string.IsNullOrWhiteSpace(request.NombreHuesped)
+                ? "Huésped General"
+                : request.NombreHuesped,
+            IdentificacionHuesped = request.IdentificacionHuesped,
+            PaisOrigenHuesped = request.PaisOrigenHuesped,
+            MontoBruto = request.MontoBruto,
+            Moneda = request.Moneda,
+            TipoCambio = request.TipoCambio,
+            MontoColones = montoColones,
+            ClasificacionFiscal = request.ClasificacionFiscal,
+            MontoGravado = montoGravado,
+            MontoExento = montoExento,
+            MontoIvaCalculado = montoIva,
+            RetencionExtranjera = retencion,
+            PlataformaOrigen = request.PlataformaOrigen,
+            FuenteRegistro = FuenteRegistro.MANUAL,
+            ReferenciaPlataforma = request.ReferenciaPlataforma,
+            FueReclasificada = false,
+            PeriodoFiscalAnio = periodoAnio,
+            PeriodoFiscalMes = periodoMes,
+            // "CONFIRMADA": un ingreso cargado manualmente ya está validado por el
+            // usuario; no debe bloquear el cálculo de IVA como "EN_REVISION".
+            Estado = "CONFIRMADA",
+            Metadata = string.IsNullOrWhiteSpace(request.Metadata) ? "{}" : request.Metadata
         };
 
-        await repository.AddReservaAsync(reserva);
+        await repository.AddReservaCanonicaAsync(reserva);
         await repository.SaveChangesAsync();
         return (true, null);
+    }
+
+    private static DateTime NormalizarUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Utc
+            ? value
+            : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    // Misma convención que ImportacionMasivaService: el monto en colones es la
+    // base gravable y el IVA se calcula como 13% sobre esa base.
+    private static (decimal montoGravado, decimal montoExento, decimal montoIva, decimal retencion)
+        CalcularMontosReserva(decimal montoColones, ClasificacionFiscal clasificacion)
+    {
+        switch (clasificacion)
+        {
+            case ClasificacionFiscal.EXENTO:
+                return (0m, montoColones, 0m, 0m);
+
+            case ClasificacionFiscal.GRAVADO_CON_RETENCION:
+                return (
+                    montoColones,
+                    0m,
+                    Math.Round(montoColones * 0.13m, 2, MidpointRounding.AwayFromZero),
+                    Math.Round(montoColones * 0.15m, 2, MidpointRounding.AwayFromZero));
+
+            default: // GRAVADO
+                return (
+                    montoColones,
+                    0m,
+                    Math.Round(montoColones * 0.13m, 2, MidpointRounding.AwayFromZero),
+                    0m);
+        }
     }
 
     public async Task<(bool success, string? error)> RegistrarGastoAsync(Guid usuarioId, GastoOperativoRequest request)
@@ -63,9 +142,11 @@ public class OperacionManualService(
         // Calcular IVA y monto neto si no vienen proporcionados (IVA 13% Costa Rica)
         decimal montoNeto = request.MontoNeto ?? Math.Round(request.MontoTotal / 1.13m, 2, MidpointRounding.AwayFromZero);
         decimal montoIvaSoportado = request.MontoIvaSoportado ?? (request.MontoTotal - montoNeto);
+        decimal tipoCambio = request.TipoCambio ?? 1m;
 
         var gasto = new Gasto
         {
+            GastoId = Guid.NewGuid(),
             UsuarioId = usuarioId,
             PropiedadId = request.PropiedadId,
             Proveedor = request.Proveedor,
@@ -76,6 +157,9 @@ public class OperacionManualService(
             MontoIvaSoportado = montoIvaSoportado,
             MontoNeto = montoNeto,
             Moneda = request.Moneda,
+            TipoCambio = tipoCambio,
+            // Campo derivado que suman dashboard y reportes.
+            MontoColones = request.MontoTotal * tipoCambio,
             TipoGasto = request.TipoGasto,
             EsDeducibleRenta = request.EsDeducibleRenta,
             EsCreditoFiscalValido = request.EsCreditoFiscalValido,
@@ -83,7 +167,13 @@ public class OperacionManualService(
             EvidenciaNombreArchivo = request.EvidenciaNombreArchivo,
             EvidenciaTipoMime = request.EvidenciaTipoMime,
             EvidenciaTamanioBytes = request.EvidenciaTamanioBytes,
-            FechaEmision = request.FechaEmision
+            FechaEmision = request.FechaEmision,
+            // El gasto ya viene con sus datos completos: se marca VALIDO para no
+            // bloquear el cálculo de IVA con el estado PENDIENTE.
+            EstadoValidacion = EstadoValidacion.VALIDO,
+            FuenteRegistro = FuenteRegistro.MANUAL,
+            PeriodoFiscalAnio = (short)request.FechaEmision.Year,
+            PeriodoFiscalMes = (short)request.FechaEmision.Month
         };
 
         await repository.AddGastoAsync(gasto);
@@ -119,7 +209,10 @@ public class OperacionManualService(
             var ocrResult = await ocrService.ExtractMetadataAsync(ms, request.Comprobante.ContentType);
 
             // 3. Validación de Duplicados
-            if (ocrResult.Exitoso && !string.IsNullOrEmpty(ocrResult.Proveedor) && !string.IsNullOrEmpty(ocrResult.NumeroFactura))
+            //    Al adjuntar a un gasto existente no se valida duplicado: el mismo
+            //    gasto ya tiene esa factura registrada.
+            if (!request.GastoId.HasValue &&
+                ocrResult.Exitoso && !string.IsNullOrEmpty(ocrResult.Proveedor) && !string.IsNullOrEmpty(ocrResult.NumeroFactura))
             {
                 bool esDuplicado = await repository.ExisteGastoDuplicadoAsync(ocrResult.Proveedor, ocrResult.NumeroFactura);
                 if (esDuplicado)
@@ -145,13 +238,84 @@ public class OperacionManualService(
                 );
             }
 
+            var fechaEmision = ocrResult.FechaEmision ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
+            // 5. Adjuntar el comprobante a un gasto existente.
+            if (request.GastoId.HasValue)
+            {
+                var existente = await repository.GetGastoByIdAsync(request.GastoId.Value);
+                // Control de acceso: el gasto debe pertenecer al usuario autenticado.
+                if (existente == null || existente.UsuarioId != usuarioId)
+                {
+                    return (false, "Gasto no encontrado.");
+                }
+
+                string valorAnterior = JsonSerializer.Serialize(new
+                {
+                    existente.EvidenciaUrl,
+                    existente.EsCreditoFiscalValido,
+                    existente.EstadoValidacion
+                });
+
+                existente.EvidenciaUrl = fileUrl;
+                existente.EvidenciaNombreArchivo = request.Comprobante.FileName;
+                existente.EvidenciaTipoMime = request.Comprobante.ContentType;
+                existente.EvidenciaTamanioBytes = request.Comprobante.Length;
+                existente.EstadoOcr = ocrResult.Exitoso ? EstadoOcr.PROCESADO : EstadoOcr.ILEGIBLE;
+                existente.DatosExtraidosOcr = JsonSerializer.Serialize(ocrResult);
+                existente.EsCreditoFiscalValido = esCreditoValido;
+                existente.EsDeducibleRenta = existente.EsDeducibleRenta || esCreditoValido;
+                existente.EstadoValidacion = EstadoValidacion.VALIDO;
+                existente.UpdatedAt = DateTimeOffset.UtcNow;
+
+                // Completar datos faltantes con lo extraído por el OCR.
+                if (ocrResult.MontoTotal.HasValue && existente.MontoTotal <= 0)
+                {
+                    existente.MontoTotal = ocrResult.MontoTotal.Value;
+                    existente.MontoColones = ocrResult.MontoTotal.Value * (existente.TipoCambio ?? 1m);
+                }
+                if (!string.IsNullOrWhiteSpace(ocrResult.Proveedor) &&
+                    (string.IsNullOrWhiteSpace(existente.Proveedor) || existente.Proveedor == "PENDIENTE"))
+                {
+                    existente.Proveedor = ocrResult.Proveedor;
+                }
+                if (!string.IsNullOrWhiteSpace(ocrResult.NumeroFactura) &&
+                    string.IsNullOrWhiteSpace(existente.NumeroFactura))
+                {
+                    existente.NumeroFactura = ocrResult.NumeroFactura;
+                }
+
+                await repository.UpdateGastoAsync(existente);
+
+                await repository.AddAuditoriaAsync(new AuditoriaOperacion
+                {
+                    UsuarioId = usuarioId,
+                    Operacion = OperacionAuditoria.UPDATE,
+                    TablaAfectada = "gasto",
+                    RegistroId = existente.GastoId,
+                    OldValues = valorAnterior,
+                    NewValues = JsonSerializer.Serialize(new
+                    {
+                        existente.EvidenciaUrl,
+                        existente.EsCreditoFiscalValido,
+                        existente.EstadoValidacion
+                    }),
+                    CamposModificados = ["evidencia_url", "es_credito_fiscal_valido", "estado_validacion"],
+                    Justificacion = "Adjuntar comprobante de gasto"
+                });
+
+                await repository.SaveChangesAsync();
+                return (true, null);
+            }
+
             var gasto = new Gasto
             {
+                GastoId = Guid.NewGuid(),
                 UsuarioId = usuarioId,
                 PropiedadId = request.PropiedadId,
                 Proveedor = ocrResult.Proveedor ?? "PENDIENTE",
                 NumeroFactura = ocrResult.NumeroFactura ?? "PENDIENTE",
-                FechaEmision = ocrResult.FechaEmision ?? DateOnly.FromDateTime(DateTime.UtcNow),
+                FechaEmision = fechaEmision,
                 MontoTotal = ocrResult.MontoTotal!.Value,
                 EvidenciaUrl = fileUrl,
                 EvidenciaNombreArchivo = request.Comprobante.FileName,
@@ -163,8 +327,14 @@ public class OperacionManualService(
                 EsDeducibleRenta = esCreditoValido, // Se marca como deducible automáticamente si es válido.
                 FuenteRegistro = FuenteRegistro.MANUAL,
                 Moneda = TipoMoneda.CRC, // Por defecto Colones,
+                TipoCambio = 1m,
+                // Campo derivado que suman dashboard y reportes.
+                MontoColones = ocrResult.MontoTotal!.Value,
                 TipoGasto = "General",
-                EstadoValidacion = EstadoValidacion.PENDIENTE
+                // El OCR ya extrajo los datos: el gasto queda validado y no bloquea el cálculo de IVA.
+                EstadoValidacion = EstadoValidacion.VALIDO,
+                PeriodoFiscalAnio = (short)fechaEmision.Year,
+                PeriodoFiscalMes = (short)fechaEmision.Month
             };
 
             await repository.AddGastoAsync(gasto);
@@ -224,6 +394,11 @@ public class OperacionManualService(
         gasto.MontoIvaSoportado = montoIvaSoportado;
         gasto.MontoNeto = montoNeto;
         gasto.Moneda = request.Moneda;
+        gasto.TipoCambio = request.TipoCambio ?? gasto.TipoCambio ?? 1m;
+        // Recalcular campos derivados: monto en colones y período fiscal.
+        gasto.MontoColones = request.MontoTotal * gasto.TipoCambio.Value;
+        gasto.PeriodoFiscalAnio = (short)request.FechaEmision.Year;
+        gasto.PeriodoFiscalMes = (short)request.FechaEmision.Month;
         gasto.TipoGasto = request.TipoGasto;
         gasto.EsDeducibleRenta = request.EsDeducibleRenta;
         gasto.Descripcion = request.Descripcion;

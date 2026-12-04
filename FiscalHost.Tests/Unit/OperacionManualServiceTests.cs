@@ -78,6 +78,7 @@ public class OperacionManualServiceTests
     [Fact]
     public async Task RegistrarReserva_Valida_GuardaReserva()
     {
+        var anfitrionId = Guid.NewGuid().ToString();
         var request = new CreateReservaRequest
         {
             FechaInicio = DateTime.UtcNow,
@@ -93,14 +94,44 @@ public class OperacionManualServiceTests
         };
 
         var (success, error) =
-            await _sut.RegistrarReservaAsync("anf-001", request);
+            await _sut.RegistrarReservaAsync(anfitrionId, request);
 
         Assert.True(success);
         Assert.Null(error);
 
+        // El ingreso manual debe escribirse en la tabla canónica `reserva`,
+        // no en `reserva_directa`, con estado CONFIRMADA y fuente MANUAL.
         await _repository.Received(1)
-            .AddReservaAsync(
-                Arg.Is<ReservaDirecta>(r => r.Monto == 100 && r.Huesped == "Juan Perez"));
+            .AddReservaCanonicaAsync(
+                Arg.Is<Reserva>(r =>
+                    r.MontoBruto == 100 &&
+                    r.NombreHuesped == "Juan Perez" &&
+                    r.UsuarioId == Guid.Parse(anfitrionId) &&
+                    r.Estado == "CONFIRMADA" &&
+                    r.FuenteRegistro == FuenteRegistro.MANUAL));
+    }
+
+    [Fact]
+    public async Task RegistrarReserva_AnfitrionIdInvalido_RetornaError()
+    {
+        var request = new CreateReservaRequest
+        {
+            FechaInicio = DateTime.UtcNow,
+            FechaFin = DateTime.UtcNow,
+            MontoBruto = 100,
+            Moneda = TipoMoneda.CRC,
+            TipoCambio = 1,
+            ClasificacionFiscal = ClasificacionFiscal.GRAVADO,
+            PlataformaOrigen = PlataformaOrigen.DIRECTA,
+            NombreHuesped = "Juan Perez"
+        };
+
+        var (success, error) =
+            await _sut.RegistrarReservaAsync("anf-001", request);
+
+        Assert.False(success);
+        Assert.Contains("usuario", error!, StringComparison.OrdinalIgnoreCase);
+        await _repository.DidNotReceive().AddReservaCanonicaAsync(Arg.Any<Reserva>());
     }
 
     [Fact]

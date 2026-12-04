@@ -119,6 +119,7 @@ public class DashboardService : IDashboardService
                     Anio = periodo.Year,
                     Mes = periodo.Month,
                     IngresosBrutos = mesIngresos,
+                    GastosTotales = mesGastos,
                     ImpuestosEstimados = mesImpuestos,
                     IvaRetenido = mesIvaNeto,
                     RentaEstimada = mesRenta,

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using FiscalHost.Api.CR.Models.Entities.Communication;
@@ -115,7 +116,7 @@ public class AlertaServiceTests
 		alerta.Estado = EstadoNotificacion.ENVIADA;
 		_alertaRepository.GetByIdAsync(alerta.AlertaId).Returns(alerta);
 
-		var resultado = await _sut.MarcarComoLeidaAsync(alerta.AlertaId);
+		var resultado = await _sut.MarcarComoLeidaAsync(alerta.AlertaId, alerta.UsuarioId);
 
 		Assert.NotNull(resultado);
 		Assert.NotNull(alerta.FechaLectura);
@@ -128,9 +129,40 @@ public class AlertaServiceTests
 	{
 		_alertaRepository.GetByIdAsync(Arg.Any<Guid>()).Returns((Alerta?)null);
 
-		var resultado = await _sut.MarcarComoLeidaAsync(Guid.NewGuid());
+		var resultado = await _sut.MarcarComoLeidaAsync(Guid.NewGuid(), Guid.NewGuid());
 
 		Assert.Null(resultado);
+	}
+
+	[Fact]
+	public async Task MarcarComoLeida_AlertaDeOtroUsuario_RetornaNullYNoModifica()
+	{
+		var alerta = BuildAlerta();
+		alerta.Estado = EstadoNotificacion.ENVIADA;
+		_alertaRepository.GetByIdAsync(alerta.AlertaId).Returns(alerta);
+
+		var resultado = await _sut.MarcarComoLeidaAsync(alerta.AlertaId, Guid.NewGuid());
+
+		Assert.Null(resultado);
+		Assert.Null(alerta.FechaLectura);
+		Assert.Equal(EstadoNotificacion.ENVIADA, alerta.Estado);
+		await _alertaRepository.DidNotReceive().SaveChangesAsync();
+	}
+
+	[Fact]
+	public async Task ListarPorUsuario_MapeaNivelDePrioridadYFechaVencimiento()
+	{
+		var alerta = BuildAlerta();
+		alerta.Prioridad = 3;
+		alerta.Obligacion = BuildObligacion(new DateOnly(2026, 8, 15));
+		_alertaRepository.GetByUsuarioAsync(alerta.UsuarioId, Arg.Any<bool>())
+			.Returns([alerta]);
+
+		var resultado = (await _sut.ListarPorUsuarioAsync(alerta.UsuarioId, false)).ToList();
+
+		var dto = Assert.Single(resultado);
+		Assert.Equal("MEDIA", dto.PrioridadNivel);
+		Assert.Equal(new DateOnly(2026, 8, 15), dto.FechaVencimiento);
 	}
 
 	private static bool HasSingleAlertaOfType(IEnumerable<Alerta> alertas, TipoAlerta tipo)
