@@ -47,6 +47,11 @@ public class GastoOperativoRequest
     [Required]
     public TipoMoneda Moneda { get; set; }
 
+    /// <summary>
+    /// Tipo de cambio aplicado para convertir a colones. Si no se envía, se asume 1.
+    /// </summary>
+    public decimal? TipoCambio { get; set; }
+
     [Required]
     [MaxLength(50)]
     public string TipoGasto { get; set; } = string.Empty;
