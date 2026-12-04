@@ -15,6 +15,7 @@ public class AlertaRepository(AppDbContext dbContext) : IAlertaRepository
 	{
 		return await dbContext.Alertas
 			.Include(a => a.Usuario)
+			.Include(a => a.Obligacion)
 			.FirstOrDefaultAsync(a => a.AlertaId == alertaId);
 	}
 
@@ -35,7 +36,9 @@ public class AlertaRepository(AppDbContext dbContext) : IAlertaRepository
 
 	public async Task<IEnumerable<Alerta>> GetByUsuarioAsync(Guid usuarioId, bool soloNoLeidas)
 	{
-		var query = dbContext.Alertas.Where(a => a.UsuarioId == usuarioId);
+		var query = dbContext.Alertas
+			.Include(a => a.Obligacion)
+			.Where(a => a.UsuarioId == usuarioId);
 
 		if (soloNoLeidas)
 		{

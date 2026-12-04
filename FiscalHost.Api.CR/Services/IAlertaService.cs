@@ -9,6 +9,6 @@ public interface IAlertaService
 {
 	Task GenerarAlertasVencimientoAsync(DateOnly fechaActual);
 	Task EnviarAlertasPendientesAsync(DateTimeOffset fechaCorte);
-	Task<AlertaDto?> MarcarComoLeidaAsync(Guid alertaId);
+	Task<AlertaDto?> MarcarComoLeidaAsync(Guid alertaId, Guid usuarioId);
 	Task<IEnumerable<AlertaDto>> ListarPorUsuarioAsync(Guid usuarioId, bool soloNoLeidas);
 }

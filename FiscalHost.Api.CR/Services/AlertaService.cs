@@ -130,10 +130,12 @@ public class AlertaService(
 		}
 	}
 
-	public async Task<AlertaDto?> MarcarComoLeidaAsync(Guid alertaId)
+	public async Task<AlertaDto?> MarcarComoLeidaAsync(Guid alertaId, Guid usuarioId)
 	{
 		var alerta = await alertaRepository.GetByIdAsync(alertaId);
-		if (alerta == null)
+		// Control de acceso: una alerta solo puede marcarse como leída por su dueño.
+		// Si no existe o pertenece a otro usuario, se responde como no encontrada.
+		if (alerta == null || alerta.UsuarioId != usuarioId)
 		{
 			return null;
 		}
@@ -168,6 +170,8 @@ public class AlertaService(
 		Titulo = alerta.Titulo,
 		Mensaje = alerta.Mensaje,
 		Prioridad = alerta.Prioridad,
+		PrioridadNivel = ResolverNivelPrioridad(alerta.Prioridad),
+		FechaVencimiento = alerta.Obligacion?.FechaVencimiento,
 		MontoEstimado = alerta.MontoEstimado,
 		Canal = alerta.Canal,
 		Estado = alerta.Estado,
@@ -176,5 +180,14 @@ public class AlertaService(
 		FechaEnvio = alerta.FechaEnvio,
 		FechaLectura = alerta.FechaLectura,
 		IntentosEnvio = alerta.IntentosEnvio,
+	};
+
+	// El backend usa 5 niveles de prioridad (1 = más urgente). El frontend
+	// muestra 3. Este es el mapeo canónico que debe consumir el cliente.
+	private static string ResolverNivelPrioridad(short prioridad) => prioridad switch
+	{
+		<= 2 => "ALTA",
+		3 => "MEDIA",
+		_ => "BAJA",
 	};
 }
