@@ -61,7 +61,7 @@ public class DashboardIntegrationTests : IDisposable
 
         await _db.SaveChangesAsync();
 
-        var result = await _controller.GetDashboardData(now.AddDays(-1), now.AddDays(1));
+        var result = await _controller.GetDashboardData(now.AddDays(-1), now.AddDays(1), null, null);
 
         var okResult = Assert.IsType<OkObjectResult>(result.Result);
         var dto = Assert.IsType<DashboardResponseDto>(okResult.Value);
